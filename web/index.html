@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>盯盘看板 · WorkBuddy</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <h1>盯盘看板</h1>
+      <span class="tag">自选 · 行情 · 大模型分析</span>
+    </div>
+    <div class="header-actions">
+      <span class="status"><span class="dot" id="dot"></span><span id="statusText">就绪</span></span>
+      <button class="sm" id="refreshBtn">刷新行情</button>
+    </div>
+  </header>
+
+  <div class="warn">
+    <span>⚠</span>
+    <div><b>合规提示：</b>本工具仅提供客观行情与信息整理，分析结果由用户自行判断，不构成任何买卖建议或投资咨询。请勿据此直接作出交易决策。</div>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-sec">
+        <div class="side-title">分组</div>
+        <div id="groupList"></div>
+        <div class="new-group">
+          <input id="newGroupInput" placeholder="新分组名称" maxlength="12">
+          <button class="sm" id="addGroupBtn">+</button>
+        </div>
+      </div>
+      <div class="side-sec">
+        <div class="side-title">添加自选</div>
+        <div class="add-row">
+          <input id="addCodeInput" placeholder="代码，如 sh600519">
+          <button class="sm primary" id="addStockBtn">添加</button>
+        </div>
+        <div style="font-size:10px;color:var(--faint);margin-top:6px">支持 sh/sz 前缀；名称自动获取</div>
+      </div>
+      <div class="side-sec">
+        <div class="side-title">自选股 <span id="sideCount" style="float:right"></span></div>
+        <div id="stockList"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section class="card">
+        <div class="card-head">
+          <h2>行情监控</h2>
+          <span class="sub" id="quoteTime"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr id="tableHead"></tr></thead>
+            <tbody id="quoteBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>分析工作台</h2>
+          <span class="sub">股票信息 + 你的需求 → 大模型生成分析</span>
+        </div>
+        <div class="analyze-body">
+          <div class="queue-note" id="queueNote"></div>
+          <div class="selected-bar" id="selectedBar"></div>
+          <div class="chips" id="reqChips"></div>
+          <textarea class="req-input" id="reqInput" placeholder="输入你的分析需求，例如：从价值投资角度分析当前估值是否合理，列出关键风险点，并说明需要补充哪些数据。"></textarea>
+          <div class="req-foot">
+            <span class="hint">提交后由 WorkBuddy 在对话中处理队列并写回结果</span>
+            <button class="primary" id="analyzeBtn">提交分析</button>
+          </div>
+          <div class="result" id="resultBox" style="display:none">
+            <div class="result-head">
+              <h3>分析结果</h3>
+              <span class="sub" id="resultMeta"></span>
+            </div>
+            <div class="md-body" id="resultBody"></div>
+            <div class="disclaimer">以上内容由大模型基于所提供数据生成，仅供研究参考，不构成投资建议。数据可能存在延迟或误差，请以官方披露为准。</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

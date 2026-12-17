@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>盯盘看板 · 云同步版</title>
+<link rel="stylesheet" href="/cloud.css">
+</head>
+<body>
+
+<div id="authView" class="auth-wrap" style="display:none">
+  <div class="auth-card">
+    <div class="auth-brand">盯盘看板 <span>云同步版</span></div>
+    <p class="auth-sub">登录后，自选股 / 分组 / 分析历史在所有平台自动同步</p>
+    <div class="tabs">
+      <button class="tab active" data-tab="login">密码登录</button>
+      <button class="tab" data-tab="otp">验证码登录</button>
+      <button class="tab" data-tab="signup">注册</button>
+      <button class="tab" data-tab="reset">忘记密码</button>
+    </div>
+
+    <form id="loginForm" class="auth-form">
+      <input type="email" placeholder="邮箱" data-f="email" required>
+      <input type="password" placeholder="密码" data-f="password" required>
+      <button type="submit" class="primary wide">登录</button>
+    </form>
+
+    <form id="otpForm" class="auth-form" style="display:none">
+      <input type="email" placeholder="邮箱" data-f="email" required>
+      <button type="button" class="wide" data-act="sendotp">发送验证码</button>
+      <input type="text" placeholder="验证码" data-f="code" inputmode="numeric">
+      <button type="submit" class="primary wide">登录</button>
+    </form>
+
+    <form id="signupForm" class="auth-form" style="display:none">
+      <input type="email" placeholder="邮箱" data-f="email" required>
+      <input type="password" placeholder="设置密码（至少6位）" data-f="password" required>
+      <button type="button" class="wide" data-act="sendotp-signup">发送验证码</button>
+      <input type="text" placeholder="验证码" data-f="code" inputmode="numeric">
+      <button type="submit" class="primary wide">注册并登录</button>
+    </form>
+
+    <form id="resetForm" class="auth-form" style="display:none">
+      <input type="email" placeholder="邮箱" data-f="email" required>
+      <button type="button" class="wide" data-act="sendotp-reset">发送验证码</button>
+      <input type="text" placeholder="验证码" data-f="code" inputmode="numeric">
+      <input type="password" placeholder="新密码" data-f="newpw">
+      <button type="submit" class="primary wide">重置密码</button>
+    </form>
+
+    <div class="auth-msg" id="authMsg"></div>
+    <div class="auth-foot">数据存于云端，仅你本人可见 · 不上架、不对外、不构成投资建议</div>
+  </div>
+</div>
+
+<div id="appView" class="app" style="display:none">
+  <header>
+    <div class="brand">
+      <h1>盯盘看板</h1>
+      <span class="tag">云同步版</span>
+    </div>
+    <div class="header-actions">
+      <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中</span></span>
+      <span class="user" id="userEmail"></span>
+      <button class="sm" id="refreshBtn">刷新行情</button>
+      <button class="sm ghost" id="logoutBtn">退出</button>
+    </div>
+  </header>
+
+  <div class="warn">
+    <span>!</span>
+    <div><b>合规提示：</b>本工具仅作客观行情与信息整理，分析结果由你自行判断，不构成买卖建议或投资咨询。行情来自公开快照，可能有延迟，以交易所披露为准。</div>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-sec">
+        <div class="side-title">分组</div>
+        <div id="groupList"></div>
+        <div class="new-group">
+          <input id="newGroupInput" placeholder="新分组名称" maxlength="12">
+          <button class="sm" id="addGroupBtn">+</button>
+        </div>
+      </div>
+      <div class="side-sec">
+        <div class="side-title">添加自选</div>
+        <div class="add-row">
+          <input id="addCodeInput" placeholder="代码，如 sh600519">
+          <button class="sm primary" id="addStockBtn">添加</button>
+        </div>
+        <div class="hint-s">可输入名称或代码（如 拓维信息 / 600519）· 自动识别市场</div>
+      </div>
+      <div class="side-sec">
+        <div class="side-title">自选股 <span id="sideCount" style="float:right"></span></div>
+        <div id="stockList"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="bench-bar" id="benchBar">
+        <span class="bench-label">大盘基准</span>
+        <div class="bench-items" id="benchItems"></div>
+        <span class="bench-time" id="benchTime"></span>
+      </div>
+
+      <div class="view-tabs">
+        <button class="vtab active" data-view="group">组内视图</button>
+        <button class="vtab" data-view="cross">跨组视图</button>
+        <span class="view-hint" id="viewHint">以当前分组为基准，展示分时、共振与逆势</span>
+      </div>
+
+      <section class="card" id="overviewCard">
+        <div class="card-head"><h2>组概览</h2><span class="sub" id="overviewSub"></span></div>
+        <div class="overview-grid" id="overviewGrid"></div>
+      </section>
+
+      <section class="card" id="chartCard">
+        <div class="card-head">
+          <h2>当日分时走势</h2>
+          <span class="sub">相对昨收(%) · 个股 / 组基准 / 上证</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="minuteChart" width="1200" height="320"></canvas>
+          <div class="chart-empty" id="chartEmpty" style="display:none"></div>
+        </div>
+        <div class="chart-legend">
+          <span><i class="lg stock"></i>个股</span>
+          <span><i class="lg group"></i>组基准</span>
+          <span><i class="lg market"></i>上证指数</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>行情监控</h2>
+          <span class="sub" id="quoteTime"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table><thead><tr id="tableHead"></tr></thead><tbody id="quoteBody"></tbody></table>
+        </div>
+      </section>
+
+      <section class="card" id="compareCard">
+        <div class="card-head"><h2>组内对比 · 共振与逆势</h2><span class="sub" id="compareSub"></span></div>
+        <div class="tbl-wrap">
+          <table><thead><tr id="cmpHead"></tr></thead><tbody id="cmpBody"></tbody></table>
+        </div>
+      </section>
+
+      <section class="card" id="crossCard" style="display:none">
+        <div class="card-head"><h2>跨组对比矩阵</h2><span class="sub">各组基准涨跌 / 共振分 / 领先标的 · 按共振分排序</span></div>
+        <div class="tbl-wrap">
+          <table><thead><tr id="crossHead"></tr></thead><tbody id="crossBody"></tbody></table>
+        </div>
+      </section>
+
+      <section class="card" id="anomalyCard">
+        <div class="card-head"><h2>异动榜</h2><span class="sub" id="anomalySub">基于组基准的相对表现 · 涨红跌绿</span></div>
+        <div class="anomaly-grid">
+          <div class="anomaly-col">
+            <div class="anomaly-title gold">共振贡献最强</div>
+            <div id="resonanceTop" class="anomaly-list"></div>
+          </div>
+          <div class="anomaly-col">
+            <div class="anomaly-title up">逆势走强</div>
+            <div id="strongTop" class="anomaly-list"></div>
+          </div>
+          <div class="anomaly-col">
+            <div class="anomaly-title down">逆势走弱</div>
+            <div id="weakTop" class="anomaly-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>分析工作台</h2>
+          <span class="sub">股票信息 + 你的需求 → 大模型生成分析（结果存云端）</span>
+        </div>
+        <div class="analyze-body">
+          <div class="selected-bar" id="selectedBar"></div>
+          <div class="chips" id="reqChips"></div>
+          <textarea class="req-input" id="reqInput" placeholder="输入分析需求，例如：从价值投资角度梳理当前估值水平与关键风险点，并说明还需补充哪些数据。"></textarea>
+          <div class="req-foot">
+            <span class="hint">输出为客观信息整理，不构成投资建议</span>
+            <button class="primary" id="analyzeBtn">生成分析</button>
+          </div>
+          <div class="result" id="resultBox" style="display:none">
+            <div class="result-head"><h3>分析结果</h3><span class="sub" id="resultMeta"></span></div>
+            <div class="md-body" id="resultBody"></div>
+            <div class="disclaimer">由大模型基于所提供数据生成，仅供研究参考，不构成投资建议。数据可能存在延迟或误差，以官方披露为准。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>分析历史（云端）</h2><span class="sub" id="histCount"></span></div>
+        <div class="hist-list" id="histList"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<script>
+  const publicConfig = {
+    endpoint: "https://ding-stock-monitor.app.workbuddy.host",
+    publishableKey: "wbpk_TT9s7xtkDaiLIlGyROjYCW_bcmeEzxvfzvZxFJuv2Ni0wy9O3InmS4j"
+  };
+</script>
+<script src="/cloud-app.js"></script>
+</body>
+</html>

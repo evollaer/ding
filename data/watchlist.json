@@ -1,0 +1,48 @@
+{
+  "groups": [
+    {
+      "id": "core",
+      "name": "核心持仓"
+    },
+    {
+      "id": "watch",
+      "name": "重点关注"
+    },
+    {
+      "id": "gmxrck26y",
+      "name": "机器人"
+    }
+  ],
+  "stocks": [
+    {
+      "code": "sz002594",
+      "name": "比亚迪",
+      "group": "core"
+    },
+    {
+      "code": "sz300124",
+      "name": "汇川技术",
+      "group": "core"
+    },
+    {
+      "code": "sz002050",
+      "name": "三花智控",
+      "group": "core"
+    },
+    {
+      "code": "sh600989",
+      "name": "宝丰能源",
+      "group": "core"
+    },
+    {
+      "code": "sh603986",
+      "name": "兆易创新",
+      "group": "watch"
+    },
+    {
+      "code": "sh688111",
+      "name": "金山办公",
+      "group": "watch"
+    }
+  ]
+}
