@@ -16,6 +16,7 @@
 - 访问发布的在线链接，任意平台用同一邮箱登录，自选/分组/分析历史自动同步。
 - 登录方式：邮箱密码、邮箱验证码、注册、找回密码。
 - 行情：浏览器直连腾讯公开快照（sh/sz 前缀），无需本地服务。
+- 分组：一只自选可属于多个分组。在某个分组下再次添加已持有的股票即追加该分组归属；在某个分组内点 × 只移出当前分组，只有该股仅剩当前分组时才彻底移除；「全部自选」视图下列表展示分组标签，点 × 移除整只自选。
 - 分析：调用已备案大模型（免密钥），输出为客观整理，结果写入云端 `analysis_history`。
 
 ### 云端数据表（RLS 仅本人可见可写）
@@ -23,7 +24,7 @@
 | 表 | 内容 |
 |---|---|
 | `watch_groups` | 分组（gkey / name / sort_order） |
-| `watch_stocks` | 自选股（code / name / group_key / sort_order） |
+| `watch_stocks` | 自选股（code / name / group_key / sort_order）；`group_key` 为逗号分隔的 gkey 列表，支持一只自选同时属于多个分组，旧单值数据天然兼容 |
 | `analysis_history` | 分析历史（需求 / 数据快照 / 结果 / 时间） |
 
 三表均 `ENABLE ROW LEVEL SECURITY`，策略 `owner_id = auth.uid()`；客户端不传 owner_id，由服务端填充。
@@ -35,10 +36,11 @@
 ## 本地版
 
 ```
-& "C:\Users\Evollaer666\.workbuddy\binaries\python\versions\3.13.12\python.exe" `
-  "D:\aMyProject\ding\server.py"
+python3 server.py
 ```
-访问 `http://127.0.0.1:8765`。分析走文件队列：提交后在 WorkBuddy 对话说"处理盯盘分析队列"，由我写回 `data/history.json`。
+
+访问 `http://127.0.0.1:8765`。（原 Windows 命令：托管 Python 运行 `D:\aMyProject\ding\server.py`，已不适用于当前 macOS 环境。）
+行情直接走腾讯公开接口（无需本机 westock CLI）。分析走文件队列：提交后在 WorkBuddy 对话说"处理盯盘分析队列"，由我写回 `data/history.json`。
 
 ## 合规边界
 

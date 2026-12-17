@@ -1,8 +1,12 @@
 """盯盘看板本地服务：静态托管 + 行情代理 + 自选持久化 + 分析任务队列。"""
 import os
 import json
+import re
+import shutil
 import uuid
 import subprocess
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -10,7 +14,8 @@ from urllib.parse import urlparse, parse_qs
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")
 WEB = os.path.join(BASE, "web")
-WESTOCK = r"C:\Users\Evollaer666\.local\bin\westock.exe"
+# 本机若装有 westock CLI 优先用它；没有则直接用腾讯公开行情接口（macOS/Linux 通用）
+WESTOCK = os.environ.get("WESTOCK_BIN") or shutil.which("westock") or r"C:\Users\Evollaer666\.local\bin\westock.exe"
 
 FIELDS = [
     ("code", "代码"), ("name", "名称"), ("price", "现价"), ("prev_close", "昨收"),
@@ -43,9 +48,114 @@ def save(name, obj):
         json.dump(obj, f, ensure_ascii=False, indent=2)
 
 
+def _http_get(url, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _pick(fields, i):
+    return fields[i] if i < len(fields) else ""
+
+
+def _kline_stats(code):
+    """用腾讯日线接口补全区间涨跌与 52 周高低（失败返回空字典，不阻塞行情）。"""
+    try:
+        url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={code},day,,,320,qfq"
+        data = json.loads(_http_get(url).decode("utf-8"))
+        node = data.get("data", {}).get(code, {})
+        bars = node.get("qfqday") or node.get("day") or []
+        if len(bars) < 2:
+            return {}
+        closes = [float(b[2]) for b in bars if len(b) > 2 and str(b[2]) != ""]
+        highs = [float(b[3]) for b in bars if len(b) > 3 and str(b[3]) != ""]
+        lows = [float(b[4]) for b in bars if len(b) > 4 and str(b[4]) != ""]
+        dates = [str(b[0]) for b in bars]
+        if len(closes) < 2:
+            return {}
+        last = closes[-1]
+
+        def chg(n):
+            return round((last / closes[-1 - n] - 1) * 100, 2) if len(closes) > n else ""
+
+        year = dates[-1][:4]
+        prev_year = ""
+        for d, c in zip(dates, closes):
+            if d[:4] < year:
+                prev_year = c
+        out = {
+            "chg_5d": chg(5),
+            "chg_20d": chg(20),
+            "chg_60d": chg(60),
+            "chg_ytd": round((last / prev_year - 1) * 100, 2) if prev_year else "",
+        }
+        tail_h = highs[-250:]
+        tail_l = lows[-250:]
+        out["high_52week"] = round(max(tail_h), 2) if tail_h else ""
+        out["low_52week"] = round(min(tail_l), 2) if tail_l else ""
+        return out
+    except Exception:
+        return {}
+
+
+def tencent_quotes(codes):
+    """腾讯 qt.gtimg.cn 快照（GBK），无需本地 CLI，macOS/Linux 直接可用。"""
+    codes = [c.strip().lower() for c in codes if c.strip()]
+    if not codes:
+        return []
+    rows_by_code = {}
+    try:
+        raw = _http_get("https://qt.gtimg.cn/q=" + ",".join(codes))
+        text = raw.decode("gbk", "replace")
+        for m in re.finditer(r'v_([a-z]{2}\w+)="([^"]*)"', text):
+            mk, body = m.group(1), m.group(2)
+            f = body.split("~")
+            if len(f) < 50:
+                continue
+            code = (f[2].lower() if _pick(f, 2) else mk)
+            if not re.match(r"^(sh|sz|bj)", code):
+                code = mk
+            raw_time = _pick(f, 30)
+            t = (f"{raw_time[8:10]}:{raw_time[10:12]}:{raw_time[12:14]}"
+                 if len(raw_time) >= 14 else raw_time)
+            amount_wan = _pick(f, 37)
+            amount = round(float(amount_wan) * 10000, 2) if amount_wan else ""
+            rows_by_code[code] = {
+                "code": code,
+                "name": _pick(f, 1),
+                "price": _pick(f, 3),
+                "prev_close": _pick(f, 4),
+                "open": _pick(f, 5),
+                "high": _pick(f, 33),
+                "low": _pick(f, 34),
+                "change": _pick(f, 31),
+                "change_percent": _pick(f, 32),
+                "turnover_rate": _pick(f, 38),
+                "volume_ratio": _pick(f, 49),
+                "amount": amount,
+                "pe_ratio": _pick(f, 39),
+                "pb_ratio": _pick(f, 46),
+                "dividend_ratio_ttm": "",
+                "total_market_cap": _pick(f, 45),
+                "time": t,
+            }
+    except Exception as e:
+        return [{"error": str(e)}]
+    # 区间涨跌 / 52 周高低：腾讯日线补充，并发拉取
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(codes)))) as ex:
+        stats = list(ex.map(_kline_stats, list(rows_by_code.keys())))
+    for code, st in zip(list(rows_by_code.keys()), stats):
+        for k in ("chg_5d", "chg_20d", "chg_60d", "chg_ytd", "high_52week", "low_52week"):
+            rows_by_code[code][k] = st.get(k, "")
+    rows = [rows_by_code.get(c) for c in codes]
+    return [r for r in rows if r] or [{"error": "no quote returned"}]
+
+
 def get_quotes(codes):
     if not codes:
         return []
+    if not os.path.exists(WESTOCK):
+        return tencent_quotes(codes.split(","))
     try:
         r = subprocess.run([WESTOCK, "quote", codes], capture_output=True, timeout=40)
         out = r.stdout

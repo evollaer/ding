@@ -23,8 +23,15 @@ const COLS = [
   {k:'name',t:'名称'}, {k:'code',t:'代码'}, {k:'price',t:'现价'},
   {k:'change_percent',t:'涨跌幅'}, {k:'change',t:'涨跌额'}, {k:'turnover_rate',t:'换手%'},
   {k:'volume_ratio',t:'量比'}, {k:'amount',t:'成交额'}, {k:'pe_ratio',t:'PE'},
-  {k:'pb_ratio',t:'PB'}, {k:'chg_5d',t:'5日%'}, {k:'chg_20d',t:'20日%'}, {k:'chg_ytd',t:'年内%'}
+  {k:'pb_ratio',t:'PB'}, {k:'_groups',t:'分组'}, {k:'chg_5d',t:'5日%'}, {k:'chg_20d',t:'20日%'}, {k:'chg_ytd',t:'年内%'}
 ];
+
+// 一只自选股可同时属于多个分组：stock.group 存逗号分隔的 group id（兼容旧单值）
+function stockGroups(s){ return String((s&&s.group)||'').split(',').map(x=>x.trim()).filter(Boolean); }
+function inGroup(s,gid){ return gid==='all' || stockGroups(s).indexOf(gid)>=0; }
+function joinGroups(arr){ return [...new Set(arr)].join(','); }
+function groupName(id){ const g=S.wl.groups.find(x=>x.id===id); return g?g.name:id; }
+function groupNames(s){ return stockGroups(s).map(groupName); }
 
 async function loadWatchlist(){
   S.wl = await api('/api/watchlist');
@@ -51,7 +58,7 @@ async function refreshQuotes(){
 function setStatus(t, live){ $('statusText').textContent=t; $('dot').classList.toggle('live', !!live); }
 
 function visibleStocks(){
-  return S.group==='all' ? S.wl.stocks : S.wl.stocks.filter(s=>s.group===S.group);
+  return S.group==='all' ? S.wl.stocks : S.wl.stocks.filter(s=>inGroup(s,S.group));
 }
 function quoteOf(code){ return S.quotes.find(q=>q.code===code) || {}; }
 
@@ -64,7 +71,7 @@ function renderGroups(){
   all.onclick = ()=>{ S.group='all'; renderGroups(); renderSideStocks(); renderTable(); };
   el.appendChild(all);
   S.wl.groups.forEach(g=>{
-    const c = S.wl.stocks.filter(s=>s.group===g.id).length;
+    const c = S.wl.stocks.filter(s=>inGroup(s,g.id)).length;
     const d = document.createElement('div');
     d.className='group-item'+(S.group===g.id?' active':'');
     d.innerHTML=`<span>${escapeHtml(g.name)}</span><span class="cnt">${c}</span>`;
@@ -78,15 +85,19 @@ function renderSideStocks(){
   const list = visibleStocks();
   if(!list.length){ el.innerHTML='<div style="font-size:11px;color:var(--faint);padding:8px">暂无自选股</div>'; return; }
   list.forEach(s=>{
-    const q=quoteOf(s.code), cp=q.change_percent||'', ch=q.change||'';
+    const q=quoteOf(s.code), cp=q.change_percent||'';
+    const showTags=S.group==='all'&&S.wl.groups.length>1;
+    const gs=showTags?stockGroups(s):[];
+    const tags=gs.length?`<div class="gtags">${gs.map(k=>`<span class="gtag">${escapeHtml(groupName(k))}</span>`).join('')}</div>`:'';
+    const delTitle=S.group==='all'?'移除自选':'从当前分组移出';
     const d=document.createElement('div');
     d.className='stock-item'+(S.selected===s.code?' active':'');
-    d.innerHTML=`<div class="info"><span class="nm">${escapeHtml(q.name||s.name)}</span><span class="cd">${s.code}</span></div>
+    d.innerHTML=`<div class="info"><span class="nm">${escapeHtml(q.name||s.name)}</span><span class="cd">${s.code}</span>${tags}</div>
       <div><div class="px ${cls(cp)}">${fmt(q.price,'price')}</div>
       <div class="chg ${cls(cp)}">${cp!==''?sign(parseFloat(cp))+'%':'—'}</div></div>
-      <span class="del" title="移除">×</span>`;
-    d.onclick=(e)=>{
-      if(e.target.classList.contains('del')){ removeStock(s.code); return; }
+      <span class="del" title="${delTitle}">×</span>`;
+    d.onclick=async(e)=>{
+      if(e.target.classList.contains('del')){ await removeStock(s.code); return; }
       selectStock(s.code);
     };
     el.appendChild(d);
@@ -104,6 +115,7 @@ function renderTable(){
     tr.innerHTML=COLS.map(c=>{
       if(c.k==='name') return `<td class="name">${escapeHtml(q.name||s.name)}</td>`;
       if(c.k==='code') return `<td class="code">${s.code}</td>`;
+      if(c.k==='_groups') return `<td class="code">${escapeHtml(groupNames(s).join(' / ')||'—')}</td>`;
       if(c.k==='change_percent') return `<td class="${cls(q.change_percent)}">${q.change_percent!==''?sign(parseFloat(q.change_percent))+'%':'—'}</td>`;
       if(c.k==='change') return `<td class="${cls(q.change)}">${q.change!==''?sign(parseFloat(q.change)):'—'}</td>`;
       return `<td class="${cls(q[c.k])}">${fmt(q[c.k],c.k)}</td>`;
@@ -168,23 +180,50 @@ function showResult(h){
 }
 
 async function addStock(){
-  const inp=$('addCodeInput'); let code=inp.value.trim().toLowerCase();
-  if(!code){ return; }
-  if(!/^(sh|sz|hk|us)\d{4,6}$/.test(code) && !/^us[A-Z]/.test(code)){
+  const inp=$('addCodeInput'); let input=inp.value.trim().toLowerCase();
+  if(!input){ return; }
+  if(!/^(sh|sz|hk|us)\d{4,6}$/.test(input) && !/^us[A-Z]/.test(input)){
     alert('代码格式示例：sh600519 / sz002594'); return;
   }
-  if(S.wl.stocks.some(s=>s.code===code)){ alert('已在自选中'); return; }
+  // 纠正错误市场前缀（如 sh002594 -> sz002594）
+  const m=input.match(/^(sh|sz|hk|us)(.+)$/);
+  if(m && m[1]!=='hk' && m[1]!=='us'){
+    const p=/^(6|9)/.test(m[2])?'sh':/^(0|3)/.test(m[2])?'sz':m[1];
+    input=p+m[2];
+  }
+  const code=input;
+  const cur=S.group!=='all'?S.group:'';
+  const exist=S.wl.stocks.find(s=>s.code===code);
+  if(exist){
+    if(!cur){ alert('该股已在自选中；如需加入其他分组，请先点击左侧目标分组，再添加该代码'); return; }
+    const gs=stockGroups(exist);
+    if(gs.includes(cur)){ alert('该股已在当前分组中'); return; }
+    exist.group=joinGroups([...gs,cur]);
+    await saveWl(); inp.value=''; renderGroups(); renderSideStocks(); renderTable();
+    return;
+  }
   const r=await api('/api/quote?codes='+encodeURIComponent(code));
   const name=r.rows?.[0]?.name || code;
-  const g=S.group!=='all'?S.group:(S.wl.groups[0]?.id||'');
+  const g=cur||(S.wl.groups[0]?.id||'');
   S.wl.stocks.push({code,name,group:g});
   await saveWl(); inp.value='';
   await refreshQuotes(); renderSideStocks();
 }
 async function removeStock(code){
+  const s=S.wl.stocks.find(x=>x.code===code);
+  if(!s) return;
+  if(S.group!=='all' && inGroup(s,S.group)){
+    const rest=stockGroups(s).filter(k=>k!==S.group);
+    if(rest.length){
+      s.group=joinGroups(rest);
+      await saveWl(); renderGroups(); renderSideStocks(); renderTable();
+      return;
+    }
+    if(!confirm(`「${s.name||s.code}」仅属于当前分组，将从自选中彻底移除，确定？`)) return;
+  }
   S.wl.stocks=S.wl.stocks.filter(s=>s.code!==code);
   if(S.selected===code){ S.selected=''; renderSelected(); }
-  await saveWl(); renderSideStocks(); renderTable();
+  await saveWl(); renderGroups(); renderSideStocks(); renderTable();
 }
 async function addGroup(){
   const inp=$('newGroupInput'), name=inp.value.trim();

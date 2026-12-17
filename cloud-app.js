@@ -39,10 +39,17 @@ const CHIPS = [
 const COLS = [
   {k:'name',t:'名称'},{k:'code',t:'代码'},{k:'price',t:'现价'},{k:'change_percent',t:'涨跌幅'},
   {k:'change',t:'涨跌额'},{k:'turnover_rate',t:'换手%'},{k:'volume_ratio',t:'量比'},
-  {k:'amount',t:'成交额'},{k:'pe_ratio',t:'PE'},{k:'pb_ratio',t:'PB'}
+  {k:'amount',t:'成交额'},{k:'pe_ratio',t:'PE'},{k:'pb_ratio',t:'PB'},{k:'_groups',t:'分组'}
 ];
 
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+// 一只自选股可同时属于多个分组：watch_stocks.group_key 存逗号分隔的 gkey 列表（兼容旧单值）
+function stockGroups(s){return String((s&&s.group_key)||'').split(',').map(x=>x.trim()).filter(Boolean)}
+function inGroup(s,gkey){return gkey==='all'||stockGroups(s).indexOf(gkey)>=0}
+function joinGroups(arr){return Array.from(new Set(arr)).join(',')}
+function groupName(k){const g=STATE.groups.find(x=>x.gkey===k);return g?g.name:k}
+function groupNames(s){return stockGroups(s).map(groupName)}
 function nf(v,k){if(v===''||v==null)return '—';const n=parseFloat(v);if(isNaN(n))return v;
   if(['price','change','open','high','low'].includes(k))return n.toFixed(2);
   if(k==='amount')return (n/1e8).toFixed(2)+'亿';return String(n)}
@@ -173,7 +180,7 @@ async function seedDefaults(){
   }
 }
 
-function visibleStocks(){return STATE.group==='all'?STATE.stocks:STATE.stocks.filter(s=>s.group_key===STATE.group)}
+function visibleStocks(){return STATE.group==='all'?STATE.stocks:STATE.stocks.filter(s=>inGroup(s,STATE.group))}
 function quoteOf(code){return STATE.quotes[code]||{}}
 
 function renderGroups(){
@@ -186,7 +193,7 @@ function renderGroups(){
   all.innerHTML='<span>全部自选'+badge(STATE.resonance.all)+'</span><span class="cnt">'+STATE.stocks.length+'</span>';
   all.onclick=()=>pick('all');el.appendChild(all);
   STATE.groups.forEach(g=>{
-    const c=STATE.stocks.filter(s=>s.group_key===g.gkey).length;
+    const c=STATE.stocks.filter(s=>inGroup(s,g.gkey)).length;
     const d=document.createElement('div');d.className='group-item'+(STATE.group===g.gkey?' active':'');
     d.innerHTML='<span>'+esc(g.name)+badge(STATE.resonance[g.gkey])+'</span><span class="cnt">'+c+'</span>';
     d.onclick=()=>pick(g.gkey);el.appendChild(d);
@@ -198,9 +205,13 @@ function renderSideStocks(){
   if(!list.length){el.innerHTML='<div style="font-size:11px;color:var(--faint);padding:8px">暂无自选股</div>';return}
   list.forEach(s=>{
     const q=quoteOf(s.code),cp=q.change_percent||'';
+    const showTags=STATE.group==='all'&&STATE.groups.length>1;
+    const gs=showTags?stockGroups(s):[];
+    const tags=gs.length?'<div class="gtags">'+gs.map(k=>'<span class="gtag">'+esc(groupName(k))+'</span>').join('')+'</div>':'';
+    const delTitle=STATE.group==='all'?'移除自选':'从当前分组移出';
     const d=document.createElement('div');d.className='stock-item'+(STATE.selected===s.code?' active':'');
-    d.innerHTML='<div class="info"><span class="nm">'+esc(q.name||s.name)+'</span><span class="cd">'+s.code+'</span></div>'+
-      '<div><div class="px '+cl(cp)+'">'+nf(q.price,'price')+'</div><div class="chg '+cl(cp)+'">'+(cp!==''?sg(parseFloat(cp))+'%':'—')+'</div></div><span class="del" title="移除">×</span>';
+    d.innerHTML='<div class="info"><span class="nm">'+esc(q.name||s.name)+'</span><span class="cd">'+s.code+'</span>'+tags+'</div>'+
+      '<div><div class="px '+cl(cp)+'">'+nf(q.price,'price')+'</div><div class="chg '+cl(cp)+'">'+(cp!==''?sg(parseFloat(cp))+'%':'—')+'</div></div><span class="del" title="'+delTitle+'">×</span>';
     d.onclick=async ev=>{if(ev.target.classList.contains('del')){await removeStock(s);return}selectStock(s.code)};
     el.appendChild(d);
   });
@@ -214,6 +225,7 @@ function renderTable(){
     tr.innerHTML=COLS.map(c=>{
       if(c.k==='name')return '<td class="name">'+esc(q.name||s.name)+'</td>';
       if(c.k==='code')return '<td class="code">'+s.code+'</td>';
+      if(c.k==='_groups')return '<td class="code">'+esc(groupNames(s).join(' / ')||'—')+'</td>';
       if(c.k==='change_percent')return '<td class="'+cl(q.change_percent)+'">'+(q.change_percent!==''?sg(parseFloat(q.change_percent))+'%':'—')+'</td>';
       if(c.k==='change')return '<td class="'+cl(q.change)+'">'+(q.change!==''?sg(parseFloat(q.change)):'—')+'</td>';
       return '<td class="'+cl(q[c.k])+'">'+nf(q[c.k],c.k)+'</td>';
@@ -351,10 +363,26 @@ async function addStock(){
   try{resolved=await resolveInput(raw)}finally{btn.disabled=false;btn.textContent='添加'}
   if(!resolved){alert('无法识别「'+raw+'」，请输入股票名称或 6 位代码');return}
   const code=correctCode(resolved.code);
-  if(STATE.stocks.some(s=>s.code===code)){alert('已在自选中');return}
+  const cur=STATE.group!=='all'?STATE.group:'';
+  const exist=STATE.stocks.find(s=>s.code===code);
+  if(exist){
+    // 已在自选中：在具体分组下添加 = 追加该分组归属；在「全部自选」下无法判断目标分组
+    if(!cur){alert('该股已在自选中；如需加入其他分组，请先点击左侧目标分组，再添加该代码/名称');return}
+    const gs=stockGroups(exist);
+    if(gs.indexOf(cur)>=0){alert('该股已在当前分组中');return}
+    const next=joinGroups(gs.concat([cur]));
+    if(!DEMO){
+      const r=await CLOUD.database.from('watch_stocks').update({group_key:next}).eq('id',exist.id).select();
+      if(r.error){alert('加入分组失败：'+(r.error.message||'请重试'));return}
+    }
+    exist.group_key=next;inp.value='';
+    renderGroups();renderSideStocks();renderTable();recalcAll();renderMonitor();
+    setStatus('已将「'+(exist.name||code)+'」加入「'+groupName(cur)+'」分组',true);
+    return;
+  }
   let name=resolved.name||'';
   if(!name){const list=await searchSymbol(code.slice(2));const hit=list.find(x=>x.code===code);if(hit)name=hit.name}
-  const g=STATE.group!=='all'?STATE.group:(STATE.groups[0]?.gkey||'');
+  const g=cur||(STATE.groups[0]?.gkey||'');
   const max=Math.max(0,...STATE.stocks.map(s=>s.sort_order||0));
   const row={code,name:name||code,group_key:g,sort_order:max+1};
   if(DEMO){row.id='demo-'+Date.now();STATE.stocks.push(row);demoFallback()}
@@ -364,15 +392,36 @@ async function addStock(){
     if(r.data)STATE.stocks.push(r.data[0]);
   }
   inp.value='';renderGroups();renderSideStocks();renderTable();refreshQuotes();renderMonitor();
+  // 新加入的自选立即拉取分时，避免要等下一轮定时刷新
+  fetchMinutes(code).then(md=>{
+    if(!md)return;STATE.minutes[code]=md;
+    if(code===STATE.selected){recalcAll();renderMonitor()}
+  }).catch(()=>{});
 }
 async function removeStock(s){
+  const cur=STATE.group;
+  if(cur!=='all'&&inGroup(s,cur)){
+    const rest=stockGroups(s).filter(k=>k!==cur);
+    if(rest.length){
+      // 仍属于其他分组：只移出当前分组，不删除自选
+      if(!DEMO){
+        const r=await CLOUD.database.from('watch_stocks').update({group_key:joinGroups(rest)}).eq('id',s.id).select();
+        if(r.error){alert('移出分组失败：'+(r.error.message||'请重试'));return}
+      }
+      s.group_key=joinGroups(rest);
+      renderGroups();renderSideStocks();renderTable();recalcAll();renderMonitor();
+      setStatus('已从「'+groupName(cur)+'」移出（仍保留在其他分组）',true);
+      return;
+    }
+    if(!confirm('「'+(s.name||s.code)+'」仅属于当前分组，将从自选中彻底移除，确定？'))return;
+  }
   if(!DEMO){
     const r=await CLOUD.database.from('watch_stocks').delete().eq('id',s.id).select();
     if(r.error){alert('删除失败');return}
   }
-  STATE.stocks=STATE.stocks.filter(x=>x.id!==s.id);
+  STATE.stocks=STATE.stocks.filter(x=>x.code!==s.code);
   if(STATE.selected===s.code){STATE.selected='';renderSelected()}
-  renderGroups();renderSideStocks();renderTable();renderMonitor();
+  renderGroups();renderSideStocks();renderTable();recalcAll();renderMonitor();
 }
 async function addGroup(){
   const inp=$('newGroupInput'),name=inp.value.trim();if(!name)return;
@@ -484,7 +533,7 @@ function detectStatus(code){
   return 'ok';
 }
 function validStock(code){const s=detectStatus(code);return s==='ok'||s==='delay'}
-function groupStocks(gkey){return STATE.stocks.filter(s=>validStock(s.code)&&(gkey==='all'||s.group_key===gkey))}
+function groupStocks(gkey){return STATE.stocks.filter(s=>validStock(s.code)&&inGroup(s,gkey))}
 
 function groupChange(gkey){
   const list=groupStocks(gkey);if(!list.length)return null;
@@ -612,7 +661,7 @@ function renderOverview(){
   const grid=$('overviewGrid');if(!grid)return;
   const gkey=STATE.group,g=STATE.groups.find(x=>x.gkey===gkey);
   const r=STATE.resonance[gkey]||{},chg=groupChange(gkey);
-  const all=STATE.stocks.filter(s=>gkey==='all'||s.group_key===gkey);
+  const all=STATE.stocks.filter(s=>inGroup(s,gkey));
   const valid=all.filter(s=>validStock(s.code)).length;
   const halt=all.filter(s=>STATE.status[s.code]==='halt').length;
   const nodata=all.filter(s=>STATE.status[s.code]==='nodata').length;
@@ -690,7 +739,7 @@ function renderCompareTable(){
     ' · α 相对组基准，按共振贡献排序';
   $('cmpHead').innerHTML=CMP_COLS.map(c=>'<th>'+c.t+'</th>').join('');
   const body=$('cmpBody');body.innerHTML='';
-  const list=STATE.stocks.filter(s=>gkey==='all'||s.group_key===gkey)
+  const list=STATE.stocks.filter(s=>inGroup(s,gkey))
     .sort((a,b)=>corrWithBench(b.code,gkey)-corrWithBench(a.code,gkey));
   if(!list.length){body.innerHTML='<tr><td colspan="'+CMP_COLS.length+'" class="empty">该组暂无个股</td></tr>';return}
   const topCode=list.length?list[0].code:'';
@@ -722,7 +771,7 @@ function renderCrossMatrix(){
     const chg=row.r.gch!==undefined?row.r.gch:groupChange(row.key);
     const tr=document.createElement('tr');
     tr.innerHTML='<td class="name">'+esc(row.name)+'</td>'+
-      '<td>'+STATE.stocks.filter(s=>row.key==='all'||s.group_key===row.key).length+'</td>'+
+      '<td>'+STATE.stocks.filter(s=>inGroup(s,row.key)).length+'</td>'+
       '<td>'+groupStocks(row.key).length+'</td>'+
       '<td class="'+(isFinite(chg)?cl(chg):'flat')+'">'+(isFinite(chg)?sg(chg)+'%':'—')+'</td>'+
       '<td><b>'+(row.r.score!=null?row.r.score.toFixed(1):'—')+'</b></td>'+
@@ -775,7 +824,9 @@ async function refreshMinutes(){
   const hasMin=Object.keys(STATE.minutes).length>0;
   const need=isTradingNow()?(Date.now()-STATE.lastMinAt>=30000):(!hasMin||Date.now()-STATE.lastMinAt>=300000);
   if(!need)return 0;
-  const codes=['sh000001'].concat(STATE.stocks.filter(s=>validStock(s.code)).map(s=>s.code));
+  // 不依赖 quotes/validStock：页面首次加载时行情快照可能尚未返回，
+  // 否则会只拉到指数分时、个股分时全部缺失（演示模式还会被内置示例数据顶替）。
+  const codes=['sh000001'].concat(STATE.stocks.map(s=>s.code));
   const uniq=[...new Set(codes)];
   const res=await mapLimit(uniq,4,async(code,i)=>{
     await new Promise(r=>setTimeout(r,(i%4)*200));
@@ -839,12 +890,12 @@ function demoFallback(){
         pe_ratio:'18.5',pb_ratio:'2.4',time:dstr};filled=true;
     }
     if(!STATE.minutes[s.code]||!STATE.minutes[s.code].points){
-      STATE.minutes[s.code]={code:s.code,date:'',prevClose:prev,points:series(prev,drift)};filled=true;
+      STATE.minutes[s.code]={code:s.code,date:'',prevClose:prev,points:series(prev,drift),demo:true};filled=true;
     }
   });
   if(!STATE.minutes['sh000001']||!STATE.minutes['sh000001'].points){
     STATE.minutes['sh000001']={code:'sh000001',date:'',prevClose:3620,
-      points:series(3620,0.0035)};filled=true;
+      points:series(3620,0.0035),demo:true};filled=true;
   }
   if(!Object.keys(STATE.market).length){
     INDEX_CODES.forEach((x,i)=>{STATE.market[x.code]={code:x.code,name:x.name,
@@ -863,6 +914,10 @@ async function demoLoad(){
   refreshQuotes();refreshMinutes();
   loadMarket(()=>{recalcAll();renderMonitor()});
   setTimeout(demoFallback,3500);
+  // 若兜底示例分时仍在，约 4 秒后再尝试一次真实接口，避免示例数据长期顶替真实走势
+  setTimeout(()=>{
+    if(Object.values(STATE.minutes).some(m=>m&&m.demo)){STATE.lastMinAt=0;refreshMinutes()}
+  },7500);
 }
 /* ==================== 演示模式 END ==================== */
 

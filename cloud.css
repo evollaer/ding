@@ -69,6 +69,8 @@ header{display:flex;align-items:center;justify-content:space-between;margin-bott
 .stock-item .chg{font-size:10.5px}
 .stock-item .del{opacity:0;color:var(--faint);font-size:14px;padding:0 2px}
 .stock-item:hover .del{opacity:1}
+.stock-item .gtags{display:flex;gap:3px;flex-wrap:wrap;margin-top:2px}
+.stock-item .gtag{font-size:9.5px;line-height:1.45;padding:0 4px;border-radius:4px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
 .main{display:flex;flex-direction:column;gap:16px;min-width:0}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow);overflow:hidden}
 .card-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line2)}
